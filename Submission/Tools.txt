@@ -1,0 +1,2 @@
+Unity 6, TextMeshPro и DOTween Free для анимаций. Lilita One используется по SIL OFL, лицензия включена в проект.
+Codex помогал с кодом и дизайном механик. OpenAI ImageGen использован для горного фона и спрайтов пушки.
