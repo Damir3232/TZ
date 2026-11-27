@@ -31,7 +31,7 @@ namespace MergeBlast
 
         private void FixedUpdate()
         {
-            if (!active || !arena.Running)
+            if (!active || !arena.CombatActive)
                 return;
 
             float distance = speed * Time.fixedDeltaTime;
@@ -64,7 +64,7 @@ namespace MergeBlast
 
         private void OnTriggerEnter2D(Collider2D other)
         {
-            if (active && arena.Running && other.TryGetComponent<CoreBall>(out var ball) && ball.Alive)
+            if (active && arena.CombatActive && other.TryGetComponent<CoreBall>(out var ball) && ball.Alive)
                 Impact(ball);
         }
 

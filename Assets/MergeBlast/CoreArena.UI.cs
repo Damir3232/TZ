@@ -10,18 +10,28 @@ namespace MergeBlast
         private static readonly Color Panel = new Color32(49, 29, 112, 255);
         private static readonly Color Gold = new Color32(255, 209, 72, 255);
         private static readonly Color Soft = new Color32(219, 215, 255, 255);
+        private static readonly Color Mint = new Color32(128, 245, 205, 255);
+        private static readonly Color Rose = new Color32(255, 145, 173, 255);
+        private static readonly Color ArcadeOutline = new Color32(11, 17, 37, 255);
+        private static readonly Color ArcadeBlue = new Color32(29, 82, 171, 255);
+        private ScreenState? renderedScreen;
+        private float screenShownAt;
         private Rect primaryButton;
         private Rect secondaryButton;
+        private Rect damageButton;
+        private Rect fireRateButton;
         private Texture2D heartIcon;
         private Texture2D emptyHeartIcon;
         private readonly float[] heartChangedAt = new float[MaxPlayerHealth];
         private float battleCoinDisplay;
         private float coinChangeAt = float.NegativeInfinity;
-        private float spentAt = float.NegativeInfinity;
         private const int UpgradeCost = 6;
 
         private void CheckMenuInput()
         {
+            if (renderedScreen != screen)
+                return;
+
             var touch = Touchscreen.current;
             var mouse = Mouse.current;
             Vector2 pointer;
@@ -36,19 +46,37 @@ namespace MergeBlast
             if (secondaryButton.Contains(pointer))
             {
                 if (screen == ScreenState.Results)
-                    screen = ScreenState.Workshop;
-                else if (screen == ScreenState.Workshop && !upgraded && bank >= UpgradeCost)
                 {
-                    displayedCoins = bank;
-                    bank -= UpgradeCost;
-                    upgraded = true;
-                    spentAt = Time.unscaledTime;
+                    ReturnHome();
+                    soundSource.PlayOneShot(clickSound);
                 }
                 return;
             }
 
+            if (screen == ScreenState.Start)
+            {
+                if (damageButton.Contains(pointer))
+                    BuyUpgrade(ref damageUpgraded);
+                else if (fireRateButton.Contains(pointer))
+                    BuyUpgrade(ref fireRateUpgraded);
+            }
+
             if (primaryButton.Contains(pointer))
+            {
+                soundSource.PlayOneShot(clickSound);
                 StartRun();
+            }
+        }
+
+        private void BuyUpgrade(ref bool installed)
+        {
+            if (installed || bank < UpgradeCost)
+                return;
+
+            displayedCoins = bank;
+            bank -= UpgradeCost;
+            installed = true;
+            soundSource.PlayOneShot(upgradeSound);
         }
 
         private void OnGUI()
@@ -61,12 +89,24 @@ namespace MergeBlast
             float middle = safe.center.x;
             float top = Screen.height - safe.yMax;
             float availableWidth = Mathf.Min(safe.width * 0.92f, 364f * unit);
+            if (renderedScreen != screen)
+            {
+                renderedScreen = screen;
+                screenShownAt = Time.unscaledTime;
+            }
 
             if (screen == ScreenState.Battle)
             {
                 float rowY = top + 13f * unit;
                 int seconds = Mathf.CeilToInt(Mathf.Max(0f, MatchSeconds - Elapsed));
-                HudText(new Rect(middle - 43f * unit, rowY, 86f * unit, 36f * unit), $"{seconds / 60}:{seconds % 60:00}", 25f * unit, Color.white);
+                var timer = new Rect(middle - 42f * unit, rowY, 84f * unit, 39f * unit);
+                Color timerColor = seconds <= 10 ? Rose : Gold;
+                RoundBox(timer, Ink, 12f * unit);
+                Text(timer, $"{seconds / 60}:{seconds % 60:00}", 24f * unit, timerColor);
+                var timeTrack = new Rect(timer.x + 12f * unit, timer.yMax - 5f * unit, timer.width - 24f * unit, 2f * unit);
+                Box(timeTrack, Panel);
+                timeTrack.width *= Mathf.Clamp01((MatchSeconds - Elapsed) / MatchSeconds);
+                Box(timeTrack, timerColor);
                 DrawHearts(safe.xMin + 11f * unit, rowY, unit);
                 float coinPulse = Pulse(Time.unscaledTime - coinChangeAt, 0.33f);
                 DrawCoinCount(safe.xMax - 58f * unit, rowY + 18f * unit, unit * (1f + coinPulse * 0.25f),
@@ -77,56 +117,72 @@ namespace MergeBlast
                 return;
             }
 
-            Box(new Rect(0, 0, Screen.width, Screen.height), new Color32(21, 13, 53, 125));
+            float entrance = 1f - Mathf.Clamp01((Time.unscaledTime - screenShownAt) / 0.24f);
+            if (screen == ScreenState.Start)
+            {
+                DrawHome(safe, top, unit);
+                return;
+            }
+
+            Box(new Rect(0, 0, Screen.width, Screen.height), new Color32(21, 13, 53, 166));
             float panelHeight = 344f * unit;
-            var card = new Rect(middle - availableWidth / 2f, Screen.height * 0.48f - panelHeight / 2f, availableWidth, panelHeight);
-            Box(new Rect(card.x, card.y + 7f * unit, card.width, card.height), Ink);
-            Box(card, Panel);
-            Box(new Rect(card.x, card.y, card.width, 5f * unit), Gold);
+            float centerY = top + safe.height * 0.5f;
+            var card = new Rect(middle - availableWidth / 2f, centerY - panelHeight / 2f + 17f * unit * entrance * entrance,
+                availableWidth, panelHeight);
+            RoundBox(new Rect(card.x, card.y + 7f * unit, card.width, card.height), Ink, 22f * unit);
+            RoundBox(card, new Color32(106, 80, 168, 255), 22f * unit);
+            RoundBox(new Rect(card.x + unit, card.y + unit, card.width - 2f * unit, card.height - 2f * unit), Panel, 21f * unit);
             primaryButton = Item(card, unit, 274f, 50f);
             secondaryButton = default;
 
             switch (screen)
             {
-                case ScreenState.Start:
-                    Text(Item(card, unit, 27f, 62f), "MERGE BLAST", 43f * unit, Gold);
-                    Text(Item(card, unit, 101f, 35f), "SURVIVE 75 SECONDS", 23f * unit, Color.white);
-                    Text(Item(card, unit, 145f, 55f), "Colliding balls combine their HP.\nMerge them to blast nearby targets.", 17f * unit, Soft);
-                    Button(primaryButton, "PLAY", unit, true);
-                    break;
                 case ScreenState.Results:
-                    Text(Item(card, unit, 18f, 52f), victory ? "ARENA CLEARED!" : "RUN OVER", 35f * unit, Gold);
-                    Text(Item(card, unit, 78f, 31f), $"{Mathf.FloorToInt(survived)}s SURVIVED     {mergeCount} MERGES", 19f * unit, Color.white);
+                    HudText(Item(card, unit, 18f, 52f), victory ? "ARENA CLEARED!" : "RUN OVER", 35f * unit, victory ? Mint : Rose);
+                    Text(Item(card, unit, 75f, 31f), $"{Mathf.FloorToInt(survived)}s SURVIVED     {mergeCount} MERGES", 19f * unit, Color.white);
                     int transferred = Mathf.Clamp(Mathf.FloorToInt(displayedCoins) - visibleBankBeforeReward, 0, winnings);
-                    Text(Item(card, unit, 120f, 39f), $"+{winnings} COINS", 28f * unit, Gold);
-                    Text(Item(card, unit, 159f, 27f), $"{visibleBankBeforeReward + transferred} IN WALLET", 16f * unit, Soft);
+                    RoundBox(Item(card, unit, 113f, 86f), Ink, 14f * unit);
+                    Text(Item(card, unit, 116f, 37f), $"+{winnings} COINS", 27f * unit, Gold);
+                    Text(Item(card, unit, 153f, 26f), $"{visibleBankBeforeReward + transferred} IN WALLET", 16f * unit, Soft);
+                    DrawProgress(Item(card, unit, 185f, 4f), unit, winnings > 0 ? (float)transferred / winnings : 0f);
                     secondaryButton = Item(card, unit, 212f, 46f);
-                    Button(secondaryButton, "WORKSHOP", unit, true);
+                    Button(secondaryButton, "MAIN MENU", unit, true);
                     Button(primaryButton, "RETRY", unit, false);
                     break;
-                case ScreenState.Workshop:
-                    Text(Item(card, unit, 18f, 53f), "WORKSHOP", 38f * unit, Gold);
-                    float sincePurchase = Time.unscaledTime - spentAt;
-                    float spendPulse = Pulse(sincePurchase, 0.35f);
-                    var spendColor = new Color32(255, 103, 134, 255);
-                    DrawCoinCount(card.center.x, card.y + 85f * unit, unit * (1f + spendPulse * 0.2f),
-                        Mathf.RoundToInt(displayedCoins), Color.Lerp(Color.white, spendColor, spendPulse));
-                    if (sincePurchase < 0.65f)
-                    {
-                        float progress = sincePurchase / 0.65f;
-                        spendColor.a = (byte)Mathf.RoundToInt(255f * (1f - progress));
-                        Text(new Rect(card.center.x + 30f * unit, card.y + (68f - 25f * progress) * unit, 55f * unit, 26f * unit),
-                            $"-{UpgradeCost}", 20f * unit, spendColor);
-                    }
-                    Text(Item(card, unit, 119f, 34f), "RAPID FIRE", 25f * unit, Color.white);
-                    Text(Item(card, unit, 154f, 32f), "+35% SHOTS PER SECOND", 16f * unit, Soft);
-                    if (!upgraded && bank >= UpgradeCost)
-                        secondaryButton = Item(card, unit, 205f, 49f);
-                    Button(Item(card, unit, 205f, 49f), upgraded ? "EQUIPPED" : bank >= UpgradeCost ? $"UPGRADE  /  {UpgradeCost} COINS" : $"NEED {UpgradeCost} COINS",
-                        unit, !upgraded && bank >= UpgradeCost);
-                    Button(primaryButton, "BACK TO BATTLE", unit, true);
-                    break;
             }
+        }
+
+        private Rect DrawUpgrade(Rect card, float unit, string title, string bonus, bool installed, bool fireRate)
+        {
+            var paper = new Color32(252, 248, 239, 255);
+            bool available = !installed && bank >= UpgradeCost;
+            var face = card;
+            if (available && IsButtonHeld(card))
+                face.y += 2f * unit;
+            RoundBox(face, paper, 14f * unit);
+
+            float iconX = face.center.x;
+            float iconY = face.y + 18f * unit;
+            var icon = new Rect(iconX - 8f * unit, iconY - 8f * unit, 16f * unit, 16f * unit);
+            RoundBox(icon, Color.black, 8f * unit);
+            if (fireRate)
+            {
+                RoundBox(new Rect(icon.x + 2f * unit, icon.y + 2f * unit, 12f * unit, 12f * unit), paper, 6f * unit);
+                Box(new Rect(iconX - unit, iconY - 4f * unit, 2f * unit, 5f * unit), Color.black);
+                Box(new Rect(iconX, iconY - unit, 4f * unit, 2f * unit), Color.black);
+            }
+            else
+            {
+                RoundBox(new Rect(icon.x + 3f * unit, icon.y + 3f * unit, 10f * unit, 10f * unit), paper, 5f * unit);
+                RoundBox(new Rect(iconX - 2f * unit, iconY - 2f * unit, 4f * unit, 4f * unit), Color.black, 2f * unit);
+            }
+
+            Text(new Rect(face.x, face.y + 30f * unit, face.width, 22f * unit), title, 19f * unit, Color.black);
+            Text(new Rect(face.x, face.y + 51f * unit, face.width, 18f * unit), bonus, 14f * unit, Color.black);
+            var price = new Rect(face.x + 9f * unit, face.y + 74f * unit, face.width - 18f * unit, 24f * unit);
+            RoundBox(price, available ? new Color32(222, 237, 216, 255) : new Color32(236, 231, 221, 255), 8f * unit);
+            Text(price, installed ? "EQUIPPED" : $"{UpgradeCost} COINS", 14f * unit, Color.black);
+            return available ? card : default;
         }
 
         private void DrawHearts(float left, float rowY, float unit)
@@ -241,12 +297,107 @@ namespace MergeBlast
         private static Rect Item(Rect card, float unit, float y, float height) =>
             new Rect(card.x + 18f * unit, card.y + y * unit, card.width - 36f * unit, height * unit);
 
+        private void DrawHome(Rect safe, float top, float unit)
+        {
+            unit = Mathf.Min(unit, safe.width / 360f, safe.height / 410f);
+            float age = Time.unscaledTime - screenShownAt;
+            float x = safe.center.x;
+            float bottom = top + safe.height;
+            Box(new Rect(0, 0, Screen.width, Screen.height), new Color32(21, 13, 53, 66));
+
+            var wallet = new Rect(safe.xMax - 108f * unit, top + (14f - HomeOffset(age, 0f)) * unit, 94f * unit, 40f * unit);
+            RoundBox(wallet, ArcadeOutline, 15f * unit);
+            RoundBox(new Rect(wallet.x + 3f * unit, wallet.y + 3f * unit, wallet.width - 6f * unit,
+                wallet.height - 6f * unit), ArcadeBlue, 12f * unit);
+            DrawCoinCount(wallet.center.x, wallet.center.y, unit * 0.85f, Mathf.RoundToInt(displayedCoins), Gold);
+
+            float logoY = top + (safe.height - 410f * unit) * 0.24f + (59f - HomeOffset(age, 0.06f)) * unit;
+            ArcadeText(new Rect(x - 172f * unit, logoY, 344f * unit, 66f * unit), "MERGE BLAST", 49f * unit, unit, Color.white);
+
+            primaryButton = new Rect(x - 144f * unit,
+                bottom - (210f - HomeOffset(age, 0.12f) * 0.5f) * unit, 288f * unit, 64f * unit);
+            secondaryButton = default;
+            ArcadeButton(primaryButton, "PLAY", unit);
+            float rowY = bottom - (132f - HomeOffset(age, 0.19f) * 0.5f) * unit;
+            float gap = 8f * unit;
+            float upgradeWidth = (primaryButton.width - gap) / 2f;
+            damageButton = DrawUpgrade(new Rect(primaryButton.x, rowY, upgradeWidth, 106f * unit),
+                unit, "DAMAGE", $"+{DamageBonus} PER HIT", damageUpgraded, false);
+            fireRateButton = DrawUpgrade(new Rect(primaryButton.x + upgradeWidth + gap, rowY, upgradeWidth, 106f * unit),
+                unit, "FIRE RATE", "+35% SHOTS / SEC", fireRateUpgraded, true);
+        }
+
+        private static float HomeOffset(float age, float delay)
+        {
+            float remaining = 1f - Mathf.Clamp01((age - delay) / 0.34f);
+            return 24f * remaining * remaining * remaining;
+        }
+
+        private void ArcadeButton(Rect rect, string label, float unit)
+        {
+            if (IsButtonHeld(rect))
+                rect.y += 4f * unit;
+
+            ArcadeSurface(rect, unit,
+                new Color32(224, 117, 19, 255), new Color32(255, 192, 36, 255), new Color32(255, 222, 99, 255));
+            ArcadeText(rect, label, 29f * unit, unit, Color.white);
+        }
+
+        private static void ArcadeSurface(Rect rect, float unit, Color bevel, Color face, Color highlight)
+        {
+            RoundBox(new Rect(rect.x, rect.y + 5f * unit, rect.width, rect.height), ArcadeOutline, 17f * unit);
+            RoundBox(rect, ArcadeOutline, 17f * unit);
+            var inner = new Rect(rect.x + 3f * unit, rect.y + 3f * unit, rect.width - 6f * unit, rect.height - 6f * unit);
+            RoundBox(inner, bevel, 14f * unit);
+            inner.height -= 4f * unit;
+            RoundBox(inner, face, 14f * unit);
+            RoundBox(new Rect(inner.x + 3f * unit, inner.y + 2f * unit, inner.width - 6f * unit, inner.height * 0.38f),
+                highlight, 10f * unit);
+        }
+
+        private void ArcadeText(Rect rect, string label, float size, float unit, Color color)
+        {
+            float stroke = 2f * unit;
+            for (int y = -1; y <= 1; y++)
+            for (int x = -1; x <= 1; x++)
+            {
+                var outline = new Rect(rect.x + x * stroke, rect.y + y * stroke + unit, rect.width, rect.height);
+                Text(outline, label, size, ArcadeOutline);
+            }
+            Text(rect, label, size, color);
+        }
+
+        private static void DrawProgress(Rect track, float unit, float fraction)
+        {
+            track.xMin += 13f * unit;
+            track.xMax -= 13f * unit;
+            Box(track, Panel);
+            track.width *= Mathf.Clamp01(fraction);
+            Box(track, Gold);
+        }
+
+        private static bool IsButtonHeld(Rect rect)
+        {
+            var touch = Touchscreen.current;
+            var mouse = Mouse.current;
+            bool touchHeld = touch != null && touch.primaryTouch.press.isPressed;
+            Vector2 pointer = touchHeld ? touch.primaryTouch.position.ReadValue() :
+                mouse != null ? mouse.position.ReadValue() : Vector2.zero;
+            pointer.y = Screen.height - pointer.y;
+            return rect.Contains(pointer) && (touchHeld || mouse?.leftButton.isPressed == true);
+        }
+
         private void Button(Rect rect, string label, float unit, bool emphasized)
         {
-            Box(new Rect(rect.x, rect.y + 4f * unit, rect.width, rect.height), Ink);
-            Box(rect, emphasized ? Gold : new Color32(86, 58, 165, 255));
+            RoundBox(new Rect(rect.x, rect.y + 4f * unit, rect.width, rect.height), Ink, 13f * unit);
+            if (IsButtonHeld(rect))
+                rect.y += 3f * unit;
+            RoundBox(rect, emphasized ? Gold : new Color32(86, 58, 165, 255), 13f * unit);
             Text(rect, label, 23f * unit, emphasized ? Ink : Color.white);
         }
+
+        private static void RoundBox(Rect rect, Color color, float radius) =>
+            GUI.DrawTexture(rect, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, color, 0f, radius);
 
         private static void Box(Rect rect, Color color)
         {
@@ -265,6 +416,8 @@ namespace MergeBlast
                 font = displayFont
             };
             style.normal.textColor = color;
+            style.hover.textColor = color;
+            style.active.textColor = color;
             GUI.Label(rect, message, style);
         }
     }

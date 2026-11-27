@@ -50,7 +50,7 @@ namespace MergeBlast
         private float defeatAt;
         private readonly List<CoreBall> balls = new();
         private readonly List<(CoreBall first, CoreBall second)> merges = new();
-        private enum ScreenState { Start, Battle, Results, Workshop }
+        private enum ScreenState { Start, Battle, Results }
         private ScreenState screen;
         private float startedAt;
         private float survived;
@@ -61,17 +61,64 @@ namespace MergeBlast
         private int mergeCount;
         private int formation;
         private bool victory;
-        private bool upgraded;
+        private bool fireRateUpgraded;
+        private bool damageUpgraded;
+        private const int DamageBonus = 1;
 
         private float Elapsed => Time.time - startedAt;
 
         public bool Running => screen == ScreenState.Battle && defeatAt == 0f;
+        public bool DemoRunning => screen == ScreenState.Start;
+        public bool CombatActive => Running || DemoRunning;
         public float PlayerProtectionRemaining => Running ? Mathf.Max(0f, protectedUntil - Time.time) : 0f;
         private float VisibleTop => arenaCamera.transform.position.y + arenaCamera.orthographicSize;
         public float ProjectileLimit => VisibleTop + 1f;
 
+        private AudioSource soundSource;
+        private AudioClip shotSound, hitSound, breakSound, mergeSound, damageSound;
+        private AudioClip clickSound, upgradeSound, victorySound, defeatSound;
+        private float nextImpactSoundAt;
+
+        private void CreateSoundEffects()
+        {
+            soundSource = gameObject.AddComponent<AudioSource>();
+            soundSource.playOnAwake = false;
+            soundSource.volume = 0.55f;
+            shotSound = CreateSound("Shot", 0.055f, 740f, 240f, 0.16f);
+            hitSound = CreateSound("Hit", 0.045f, 390f, 180f, 0.20f);
+            breakSound = CreateSound("Break", 0.11f, 510f, 110f, 0.24f);
+            mergeSound = CreateSound("Merge", 0.21f, 185f, 660f, 0.34f);
+            damageSound = CreateSound("Damage", 0.18f, 230f, 75f, 0.36f);
+            clickSound = CreateSound("Click", 0.065f, 620f, 920f, 0.20f);
+            upgradeSound = CreateSound("Upgrade", 0.22f, 520f, 1040f, 0.28f);
+            victorySound = CreateSound("Victory", 0.36f, 440f, 880f, 0.32f);
+            defeatSound = CreateSound("Defeat", 0.31f, 330f, 130f, 0.27f);
+        }
+
+        private AudioClip CreateSound(string clipName, float duration, float startHz, float endHz, float gain)
+        {
+            const int sampleRate = 24000;
+            var samples = new float[Mathf.RoundToInt(duration * sampleRate)];
+            float phase = 0f;
+            for (int index = 0; index < samples.Length; index++)
+            {
+                float time = (float)index / sampleRate;
+                float progress = (float)index / (samples.Length - 1);
+                phase += 2f * Mathf.PI * Mathf.Lerp(startHz, endHz, progress) / sampleRate;
+                float attack = Mathf.Clamp01(time / 0.004f);
+                float decay = (1f - progress) * (1f - progress);
+                float tone = 0.8f * Mathf.Sin(phase) + 0.2f * Mathf.Sin(phase * 2f);
+                samples[index] = tone * attack * decay * gain;
+            }
+
+            var clip = AudioClip.Create(clipName, samples.Length, 1, sampleRate, false);
+            clip.SetData(samples, 0);
+            return clip;
+        }
+
         private void Awake()
         {
+            CreateSoundEffects();
             Application.targetFrameRate = 60;
             arenaCamera = Camera.main;
             arenaCamera.orthographic = true;
@@ -118,11 +165,24 @@ namespace MergeBlast
             rightWall = Boundary("Right wall", new Vector2(width / 2f + 0.1f, height),
                 new Vector2(0.2f, height * 2f));
             LayoutBackdrop();
+            CreateRun(true);
         }
 
         private void Update()
         {
             LayoutBackdrop();
+            if (DemoRunning)
+            {
+                displayedCoins = Mathf.MoveTowards(displayedCoins, bank, Time.unscaledDeltaTime * 32f);
+                CheckMenuInput();
+                if (!DemoRunning)
+                    return;
+
+                ResolveMerges();
+                if (balls.Count < 10 && Time.time >= nextSpawn)
+                    SpawnFormation();
+                return;
+            }
             if (defeatAt > 0f)
             {
                 if (Time.unscaledTime >= defeatAt)
@@ -149,7 +209,7 @@ namespace MergeBlast
 
         private void SpawnFormation()
         {
-            float elapsed = Elapsed;
+            float elapsed = DemoRunning ? 0f : Elapsed;
             int value = elapsed < 19f ? 2 : elapsed < 47f ? 4 : 8;
             float pace = elapsed < 19f ? 1.6f : elapsed < 47f ? 1.25f : 0.95f;
             float ceiling = VisibleTop + 0.8f;
@@ -174,8 +234,25 @@ namespace MergeBlast
 
         private void StartRun()
         {
+            CreateRun(false);
+        }
+
+        private void ReturnHome()
+        {
+            screen = ScreenState.Start;
+            CreateRun(true);
+        }
+
+        private void CreateRun(bool demo)
+        {
             if (run != null)
+            {
+                run.gameObject.SetActive(false);
                 Destroy(run.gameObject);
+                foreach (var projectile in poolRoot.GetComponentsInChildren<CoreProjectile>())
+                    projectile.Return();
+                sparks.Clear();
+            }
             balls.Clear();
             merges.Clear();
             winnings = 0;
@@ -189,7 +266,8 @@ namespace MergeBlast
             for (int i = 0; i < MaxPlayerHealth; i++)
                 heartChangedAt[i] = Time.unscaledTime + i * 0.075f;
             startedAt = Time.time;
-            screen = ScreenState.Battle;
+            if (!demo)
+                screen = ScreenState.Battle;
             run = new GameObject("Run").transform;
             run.SetParent(transform);
             var player = new GameObject("Cannon");
@@ -211,7 +289,7 @@ namespace MergeBlast
             muzzleFlash.sortingOrder = 4;
             muzzleFlash.enabled = false;
             cannon = player.AddComponent<Cannon>();
-            cannon.Initialize(this, arenaCamera, body, width / 2f - 0.36f, shotsPerSecond * (upgraded ? 1.35f : 1f),
+            cannon.Initialize(this, arenaCamera, body, width / 2f - 0.36f, shotsPerSecond * (fireRateUpgraded ? 1.35f : 1f),
                 leftWheelVisual, rightWheelVisual, bodyVisual, muzzleFlash);
             nextSpawn = Time.time + 0.15f;
         }
@@ -256,12 +334,14 @@ namespace MergeBlast
 
         public void Fire(Vector2 muzzle)
         {
+            if (Running)
+                soundSource.PlayOneShot(shotSound);
             for (int index = 0; index < projectilesPerShot; index++)
             {
                 var projectile = projectilePool.Count > 0 ? projectilePool.Pop() : CreateProjectile();
                 float offset = (index - (projectilesPerShot - 1) / 2f) * 0.13f;
                 float x = Mathf.Clamp(muzzle.x + offset, -width / 2f + 0.08f, width / 2f - 0.08f);
-                projectile.Launch(new Vector2(x, muzzle.y), projectileSpeed, damage);
+                projectile.Launch(new Vector2(x, muzzle.y), projectileSpeed, damage + (damageUpgraded ? DamageBonus : 0));
             }
         }
 
@@ -288,6 +368,12 @@ namespace MergeBlast
 
         public void HitPlayer(CoreBall ball)
         {
+            if (DemoRunning)
+            {
+                ball.ShatterAgainstPlayer();
+                return;
+            }
+
             if (!Running || !ball.Alive)
                 return;
 
@@ -296,6 +382,7 @@ namespace MergeBlast
                 return;
 
             playerHealth--;
+            soundSource.PlayOneShot(damageSound);
             heartChangedAt[playerHealth] = Time.unscaledTime;
             protectedUntil = Time.time + 0.65f;
             if (playerHealth == 0)
@@ -311,6 +398,7 @@ namespace MergeBlast
                 return;
 
             victory = won;
+            soundSource.PlayOneShot(won ? victorySound : defeatSound);
             if (defeatAt == 0f)
                 survived = Mathf.Min(MatchSeconds, Elapsed);
             defeatAt = 0f;
@@ -328,7 +416,7 @@ namespace MergeBlast
 
         public void QueueMerge(CoreBall first, CoreBall second)
         {
-            if (Running && first.Alive && second.Alive)
+            if (CombatActive && first.Alive && second.Alive)
                 merges.Add((first, second));
         }
 
@@ -336,7 +424,10 @@ namespace MergeBlast
         {
             balls.Remove(ball);
             if (rewarded && Running)
+            {
+                soundSource.PlayOneShot(breakSound);
                 AwardCoins(CoinsForHealth(ball.MaxHealth), ball.Position);
+            }
         }
 
         private static int CoinsForHealth(int health) => Mathf.CeilToInt(health / 4f);
@@ -405,7 +496,11 @@ namespace MergeBlast
                     velocity.x = mergeCount % 2 == 0 ? minimumDrift : -minimumDrift;
                 var merged = SpawnBall(value, position, new Vector2(velocity.x, Mathf.Max(2.2f * ballSpeed, velocity.y)));
                 merged.AnimateMerge();
-                AwardCoins(mergeReward, position);
+                if (Running)
+                {
+                    soundSource.PlayOneShot(mergeSound);
+                    AwardCoins(mergeReward, position);
+                }
                 mergeCount++;
                 const float radius = 1.65f;
                 ShowShockwave(position, radius);
@@ -424,7 +519,7 @@ namespace MergeBlast
             var shell = source.Shell;
             Color tint = Color.Lerp(shell.color, Color.white, 0.35f);
             tint.a = 0.65f;
-            var trace = Visual(transform, shell.sprite, source.Position, shell.transform.localScale, tint);
+            var trace = Visual(DemoRunning ? run : transform, shell.sprite, source.Position, shell.transform.localScale, tint);
             trace.transform.localRotation = shell.transform.localRotation;
             trace.sortingOrder = 1;
             DOTween.Sequence().SetLink(trace.gameObject)
@@ -436,7 +531,7 @@ namespace MergeBlast
         private void ShowShockwave(Vector2 position, float radius)
         {
             ShowImpact(position, true);
-            var outer = Visual(transform, circle, position, Vector2.one * 0.16f, new Color32(255, 229, 76, 165));
+            var outer = Visual(DemoRunning ? run : transform, circle, position, Vector2.one * 0.16f, new Color32(255, 229, 76, 165));
             outer.sortingOrder = 7;
             DOTween.Sequence().SetLink(outer.gameObject)
                 .Join(outer.transform.DOScale(new Vector3(radius * 2f, radius * 2f, 1f), 0.25f).SetEase(Ease.OutCubic))
@@ -534,6 +629,12 @@ namespace MergeBlast
 
         public void ShowImpact(Vector3 position, bool destroyed)
         {
+            if (Running && Time.unscaledTime >= nextImpactSoundAt)
+            {
+                soundSource.PlayOneShot(hitSound);
+                nextImpactSoundAt = Time.unscaledTime + 0.045f;
+            }
+
             int count = destroyed ? 12 : 5;
             for (int i = 0; i < count; i++)
             {
@@ -557,7 +658,7 @@ namespace MergeBlast
             {
                 float directionAngle = (rotation + i * 90f + 45f) * Mathf.Deg2Rad;
                 var direction = new Vector2(Mathf.Cos(directionAngle), Mathf.Sin(directionAngle));
-                var shard = Visual(transform, shellPieces[i], position, Vector2.one * size, shellColor);
+                var shard = Visual(DemoRunning ? run : transform, shellPieces[i], position, Vector2.one * size, shellColor);
                 shard.sortingOrder = 5;
                 shard.transform.localRotation = Quaternion.Euler(0f, 0f, rotation);
                 Vector2 destination = position + direction * (size * 0.6f + 0.3f) + Vector2.down * 0.18f;

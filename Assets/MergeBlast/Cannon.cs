@@ -60,6 +60,9 @@ namespace MergeBlast
 
         private void Update()
         {
+            if (arena.DemoRunning)
+                return;
+
             var touch = Touchscreen.current;
             var mouse = Mouse.current;
             bool touchHeld = touch != null && touch.primaryTouch.press.isPressed;
@@ -84,7 +87,9 @@ namespace MergeBlast
 
         private void FixedUpdate()
         {
-            if (!held || !arena.Running)
+            if (arena.DemoRunning)
+                targetX = Mathf.Sin(Time.fixedTime * 1.35f) * horizontalLimit * 0.85f;
+            else if (!held || !arena.Running)
                 return;
 
             body.MovePosition(new Vector2(targetX, body.position.y));
