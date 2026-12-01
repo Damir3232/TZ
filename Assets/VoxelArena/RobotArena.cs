@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Collections.Generic;
+using DG.Tweening;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
@@ -119,16 +120,25 @@ namespace VoxelArena
         private const float ResultTitleExit = 0.26f;
         private const float ResultOverlayExit = 0.24f;
         private float menuOpenedAt;
+        private float menuExit;
+        private Tween menuExitTween;
         private float CoinFlightEnd => FlyingCoins > 0 ? CoinFlightDuration + (FlyingCoins - 1) * CoinFlightStagger + 0.14f : 0f;
         private float ResultExitAge => coinFlightAt < 0f ? 0f : Mathf.Max(0f, Time.unscaledTime - coinFlightAt - CoinFlightEnd);
-        private float MenuReveal => Mathf.SmoothStep(0f, 1f, (Time.unscaledTime - menuOpenedAt) / 0.34f);
+        private float MenuReveal => Mathf.SmoothStep(0f, 1f, (Time.unscaledTime - menuOpenedAt) / 0.34f) * (1f - menuExit);
         private int FlyingCoins => Mathf.Min(roundCoins, 12);
         private int reachLevel = 1;
         private int speedLevel = 1;
         private Rect reachCard;
         private Rect speedCard;
-        private float reachRejectedAt = float.NegativeInfinity;
-        private float speedRejectedAt = float.NegativeInfinity;
+        private sealed class UpgradeFeedback
+        {
+            public float RejectedAt = float.NegativeInfinity;
+            public float Scale = 1f;
+            public Tween PurchaseTween;
+        }
+
+        private readonly UpgradeFeedback reachFeedback = new();
+        private readonly UpgradeFeedback speedFeedback = new();
         private float resultAt;
         private const float ResultDelay = 0.45f;
         private const float ResultFade = 0.70f;
@@ -930,15 +940,18 @@ namespace VoxelArena
         {
             if (state == State.Menu)
             {
+                if (menuExitTween != null)
+                    return true;
+
                 var point = new Vector2(position.x, Screen.height - position.y);
                 if (reachCard.Contains(point))
                 {
-                    BuyUpgrade(ref reachLevel, ref reachRejectedAt);
+                    BuyUpgrade(ref reachLevel, reachFeedback);
                     return true;
                 }
                 if (speedCard.Contains(point))
                 {
-                    BuyUpgrade(ref speedLevel, ref speedRejectedAt);
+                    BuyUpgrade(ref speedLevel, speedFeedback);
                     return true;
                 }
             }
@@ -951,13 +964,21 @@ namespace VoxelArena
 
         private void AdvanceScreen()
         {
-            PlayTap();
             if (state == State.Menu)
             {
-                Restart();
+                if (menuExitTween != null)
+                    return;
+
+                PlayTap();
+                menuExitTween = DOTween.To(() => menuExit, value => menuExit = value, 1f, 0.36f)
+                    .SetEase(Ease.InOutQuad)
+                    .SetUpdate(true)
+                    .OnComplete(() => Restart())
+                    .OnKill(() => menuExitTween = null);
                 return;
             }
 
+            PlayTap();
             if (state == State.Victory)
                 level++;
 
@@ -973,12 +994,12 @@ namespace VoxelArena
 
         private static int UpgradePrice(int level) => 6 + (level - 1) * 4;
 
-        private void BuyUpgrade(ref int level, ref float rejectedAt)
+        private void BuyUpgrade(ref int level, UpgradeFeedback feedback)
         {
             int price = UpgradePrice(level);
             if (wallet < price)
             {
-                rejectedAt = Time.unscaledTime;
+                feedback.RejectedAt = Time.unscaledTime;
                 if (insufficientCoinsClip != null)
                     effectsAudio.PlayOneShot(insufficientCoinsClip, 0.30f);
                 return;
@@ -986,6 +1007,17 @@ namespace VoxelArena
 
             wallet -= price;
             level++;
+            feedback.PurchaseTween?.Kill();
+            feedback.RejectedAt = float.NegativeInfinity;
+            feedback.PurchaseTween = DOTween.Sequence()
+                .SetUpdate(true)
+                .Append(DOTween.To(() => feedback.Scale, value => feedback.Scale = value, 0.94f, 0.07f)
+                    .SetEase(Ease.OutQuad))
+                .Append(DOTween.To(() => feedback.Scale, value => feedback.Scale = value, 1.075f, 0.12f)
+                    .SetEase(Ease.OutCubic))
+                .Append(DOTween.To(() => feedback.Scale, value => feedback.Scale = value, 1f, 0.16f)
+                    .SetEase(Ease.OutQuad))
+                .OnKill(() => feedback.PurchaseTween = null);
             if (purchaseClip != null)
                 effectsAudio.PlayOneShot(purchaseClip, 0.48f);
             else
@@ -1146,7 +1178,10 @@ namespace VoxelArena
                 joystick.gameObject.SetActive(!showMenu);
             state = showMenu ? State.Menu : State.Playing;
             if (showMenu)
+            {
+                menuExit = 0f;
                 menuOpenedAt = Time.unscaledTime;
+            }
         }
 
         private void SpawnWave()
@@ -1383,8 +1418,8 @@ namespace VoxelArena
             var hint = new Rect(safe.xMin, reachCard.y - 62f * unit, safe.width, 40f * unit);
             Label(hint, "Tap to play", 24f * unit, new Color(1f, 1f, 1f, opacity));
 
-            DrawMenuUpgrade(reachCard, "REACH", "\u2194", reachLevel, new Color32(32, 127, 224, 255), reachRejectedAt);
-            DrawMenuUpgrade(speedCard, "SPEED", "\u2191", speedLevel, new Color32(16, 155, 161, 255), speedRejectedAt);
+            DrawMenuUpgrade(reachCard, "REACH", "\u2194", reachLevel, new Color32(32, 127, 224, 255), reachFeedback);
+            DrawMenuUpgrade(speedCard, "SPEED", "\u2191", speedLevel, new Color32(16, 155, 161, 255), speedFeedback);
             GUI.color = previous;
         }
 
@@ -1399,8 +1434,11 @@ namespace VoxelArena
                 amount.ToString(), 20f * unit, Ink);
         }
 
-        private void DrawMenuUpgrade(Rect card, string title, string symbol, int level, Color accent, float rejectedAt)
+        private void DrawMenuUpgrade(Rect card, string title, string symbol, int level, Color accent, UpgradeFeedback feedback)
         {
+            Matrix4x4 matrix = GUI.matrix;
+            if (feedback.Scale != 1f)
+                GUIUtility.ScaleAroundPivot(Vector2.one * feedback.Scale, card.center);
             Panel(new Rect(card.x, card.y + 4f * unit, card.width, card.height),
                 new Color32(112, 173, 211, 255), 15f * unit);
             Panel(card, Ice, 15f * unit);
@@ -1413,7 +1451,7 @@ namespace VoxelArena
             int price = UpgradePrice(level);
             var pricePanel = new Rect(card.x + 62f * unit, card.y + 40f * unit, 57f * unit, 23f * unit);
             Color priceColor = wallet >= price ? new Color32(255, 219, 97, 255) : new Color32(202, 232, 247, 255);
-            float age = Time.unscaledTime - rejectedAt;
+            float age = Time.unscaledTime - feedback.RejectedAt;
             float rejection = 1f - Mathf.Clamp01(age / 0.42f);
             if (rejection > 0f)
             {
@@ -1424,6 +1462,7 @@ namespace VoxelArena
             DrawCoin(new Rect(pricePanel.x + 4f * unit, pricePanel.y + 3f * unit, 17f * unit, 17f * unit), 1f);
             Label(new Rect(pricePanel.x + 21f * unit, pricePanel.y, 32f * unit, pricePanel.height),
                 price.ToString(), 15f * unit, Ink);
+            GUI.matrix = matrix;
         }
 
         private void DrawResult(Rect safe)
@@ -1664,6 +1703,9 @@ namespace VoxelArena
 
         private void OnDestroy()
         {
+            menuExitTween?.Kill();
+            reachFeedback.PurchaseTween?.Kill();
+            speedFeedback.PurchaseTween?.Kill();
             Destroy(floorMaterial);
             Destroy(laserCoreMaterial);
             Destroy(laserEdgeMaterial);
