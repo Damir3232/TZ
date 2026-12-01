@@ -427,12 +427,11 @@ Transform:
 SceneRoots:
   m_ObjectHideFlags: 0
   m_Roots:
-  - {fileID: 1918172001}
+  - {fileID: 1918173011}
   - {fileID: 330585546}
   - {fileID: 410087041}
   - {fileID: 832575519}
-
---- !u!1 &1918172000
+--- !u!1 &1918173010
 GameObject:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
@@ -440,19 +439,19 @@ GameObject:
   m_PrefabAsset: {fileID: 0}
   serializedVersion: 6
   m_Component:
-  - component: {fileID: 1918172001}
-  - component: {fileID: 1918172002}
+  - component: {fileID: 1918173011}
+  - component: {fileID: 1918173012}
   m_Layer: 0
-  m_Name: Merge Blast Arena
+  m_Name: Voxel Cut Demo
   m_TagString: Untagged
   m_IsActive: 1
---- !u!4 &1918172001
+--- !u!4 &1918173011
 Transform:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1918172000}
+  m_GameObject: {fileID: 1918173010}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
@@ -461,26 +460,15 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
---- !u!114 &1918172002
+--- !u!114 &1918173012
 MonoBehaviour:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1918172000}
+  m_GameObject: {fileID: 1918173010}
   m_Enabled: 1
   m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 8d42384138c94e55878037d24430bfbd, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: 
-  cannonSheet: {fileID: 2800000, guid: 5fea05a6df08477fb19415b8ba9265e2, type: 3}
-  width: 5.6
-  height: 9
-  damage: 1
-  shotsPerSecond: 4
-  projectileSpeed: 12
-  projectilesPerShot: 1
-  spawnInterval: 2.5
-  diameter: 0.88
-  ballSpeed: 0.78
-  bounceHeight: 0.58
+  m_Script: {fileID: 11500000, guid: 2c332c679ba44e7d8564ec6b2308c60b, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
